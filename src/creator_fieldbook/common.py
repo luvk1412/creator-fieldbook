@@ -26,6 +26,10 @@ def now():
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+class RequestRejected(ToolError):
+    """The API rejected the request or denied access."""
+
+
 class Reads:
     def __init__(self, transport=None):
         self.transport = transport
@@ -63,8 +67,21 @@ class Reads:
         # Do not echo remote text, request headers or private query parameters.
         if b"commentsDisabled" in body:
             raise ToolError("Comments are disabled for this video.")
-        if status == 429 or b"quotaExceeded" in body or b"dailyLimitExceeded" in body:
+        if status == 429 or any(
+            reason in body
+            for reason in (
+                b"quotaExceeded",
+                b"dailyLimitExceeded",
+                b"rateLimitExceeded",
+                b"userRateLimitExceeded",
+                b"RESOURCE_EXHAUSTED",
+            )
+        ):
             raise ToolError("Request limit reached. Check the project quota.")
+        if status == 400:
+            raise RequestRejected("Service returned HTTP 400. Check the request.")
         if status in (401, 403):
-            raise ToolError("Access denied. Check API access, credentials and channel selection.")
+            raise RequestRejected(
+                "Access denied. Check API access, credentials and channel selection."
+            )
         raise ToolError(f"Service returned HTTP {status}. Check the request.")

@@ -1,12 +1,9 @@
-from unittest.mock import Mock
-
 import httpx
 import pytest
 from conftest import CHANNEL, DATES, MINE, VIDEO
 from mcp.server.fastmcp.exceptions import ToolError
 
 from creator_fieldbook.auth import SCOPES
-from creator_fieldbook.cli import setup_reach
 from creator_fieldbook.reach import COLUMNS, REACH
 
 JOBS = {"jobs": [{"id": "abc", "reportTypeId": REACH}]}
@@ -106,18 +103,3 @@ def test_channel_is_checked_in_csv(fieldbook):
             httpx.Response(200, text=content),
             day=DATES["start"],
         )
-
-
-def test_only_explicit_cli_can_schedule_new_job(fieldbook, monkeypatch):
-    post = Mock(return_value=httpx.Response(200))
-    monkeypatch.setattr(httpx, "post", post)
-    monkeypatch.setattr("builtins.input", lambda _: "n")
-    fieldbook.pending.extend([MINE, JOBS, MINE, {}])
-    setup_reach(fieldbook.profile, fieldbook.reads)
-    setup_reach(fieldbook.profile, fieldbook.reads)
-    post.assert_not_called()
-    monkeypatch.setattr("builtins.input", lambda _: "y")
-    fieldbook.pending.extend([MINE, {}])
-    setup_reach(fieldbook.profile, fieldbook.reads)
-    post.assert_called_once()
-    assert post.call_args.kwargs["json"]["reportTypeId"] == REACH

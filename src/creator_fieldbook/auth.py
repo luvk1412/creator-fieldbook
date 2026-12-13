@@ -32,7 +32,7 @@ def system_keyring():
     for candidate in getattr(backend, "backends", [backend]):
         if type(candidate).__module__ in supported:
             return candidate
-    raise ToolError("Enable a supported system credential store before using Studio.")
+    raise ToolError("Enable a supported system credential store to save or load credentials.")
 
 
 def check_grant(creds):
@@ -42,17 +42,25 @@ def check_grant(creds):
         raise ToolError("Unexpected OAuth permissions. Revoke access and reconnect this profile.")
 
 
-def channel_id(reads, headers):
+def selected_channel(reads, headers, *, show_handle=False):
     doc = reads.get(
         "channels.mine",
         DATA + "/channels",
-        {"mine": "true", "part": "id", "fields": "items/id"},
+        {
+            "mine": "true",
+            "part": "id,snippet" if show_handle else "id",
+            "fields": "items(id,snippet/customUrl)" if show_handle else "items/id",
+        },
         headers,
     )
     items = doc.get("items", [])
     if len(items) != 1 or not re.fullmatch(r"UC[\w-]{22}", items[0]["id"], re.ASCII):
         raise ToolError("Select exactly one channel at sign-in.")
-    return items[0]["id"]
+    return items[0]
+
+
+def channel_id(reads, headers):
+    return selected_channel(reads, headers)["id"]
 
 
 @dataclass
@@ -93,39 +101,81 @@ class Profile:
         return headers
 
 
-def login(name, path, reads):
-    if system_keyring().get_password(SERVICE, name):
-        raise ToolError("This profile exists. Use a new name or disconnect it first.")
-    config = json.loads(path.read_text(encoding="utf-8"))
-    installed = config.get("installed", {})
+def desktop_client(path):
+    error = "Use a valid Google desktop OAuth client JSON file."
+    try:
+        if not path.is_file() or path.stat().st_size > 1_000_000:
+            raise ToolError(error)
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        raise ToolError(error) from None
+    installed = config.get("installed") if isinstance(config, dict) else None
     if (
-        installed.get("auth_uri")
+        not isinstance(installed, dict)
+        or installed.get("auth_uri")
         not in (
             "https://accounts.google.com/o/oauth2/auth",
             "https://accounts.google.com/o/oauth2/v2/auth",
         )
         or installed.get("token_uri") != TOKEN_URI
+        or not all(
+            isinstance(installed.get(k), str) and installed[k].strip()
+            for k in ("client_id", "client_secret")
+        )
     ):
-        raise ToolError("Use a Google desktop OAuth client file.")
+        raise ToolError(error)
+    return {"installed": installed}
+
+
+def authorize(path):
+    config = desktop_client(path)
     flow = InstalledAppFlow.from_client_config(
-        {"installed": installed}, scopes=SCOPES, autogenerate_code_verifier=True
+        config, scopes=SCOPES, autogenerate_code_verifier=True
     )
-    creds = flow.run_local_server(
-        host="127.0.0.1",
-        port=0,
-        timeout_seconds=180,
-        authorization_prompt_message=None,
-        prompt="consent",
-        access_type="offline",
-    )
+    try:
+        creds = flow.run_local_server(
+            host="127.0.0.1",
+            port=0,
+            timeout_seconds=180,
+            authorization_prompt_message=None,
+            prompt="select_account consent",
+            access_type="offline",
+        )
+    except Exception:
+        # OAuth exceptions can contain the callback URL or the authorization code.
+        raise ToolError("Google sign-in did not finish. Check the browser and try again.") from None
     check_grant(creds)
     if not creds.refresh_token:
         raise ToolError("No refresh token received. Reconnect the profile.")
-    channel = channel_id(reads, {"Authorization": "Bearer " + creds.token})
+    return creds
+
+
+def login(name, path, reads, *, added=()):
+    store = system_keyring()
+    if name and store.get_password(SERVICE, name):
+        raise ToolError("This profile exists. Choose another name.")
+    creds = authorize(path)
+    item = selected_channel(reads, {"Authorization": "Bearer " + creds.token}, show_handle=True)
+    channel = item["id"]
     print("Selected channel: https://www.youtube.com/channel/" + channel)
-    if input("Store this channel in the system keyring? [y/N] ").lower() == "y":
-        Profile(name, channel, creds).save()
-        print("Profile saved.")
+    if channel in added:
+        raise ToolError("This channel was already added during setup.")
+    handle = item.get("snippet", {}).get("customUrl", "")
+    if re.fullmatch(r"@[a-zA-Z0-9_][a-zA-Z0-9_-]{0,49}", handle):
+        print("YouTube handle:", handle)
+        name = name or handle[1:].lower()
+    name = name or channel
+    if store.get_password(SERVICE, name):
+        raise ToolError(f"Profile {name} already exists. Its saved credentials are unchanged.")
+    if input(f"Save profile {name} in the system credential store? [y/N] ").strip().lower() in (
+        "y",
+        "yes",
+    ):
+        profile = Profile(name, channel, creds)
+        profile.save()
+        print(f"Profile saved. Add --profile {name} to the server arguments.")
+        return profile
+    return None
 
 
 def disconnect(name):

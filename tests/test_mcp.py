@@ -12,7 +12,7 @@ from creator_fieldbook.trends import read_exports
 
 def test_inventory(fieldbook):
     tools = asyncio.run(fieldbook.server.list_tools())
-    assert len(tools) == 21
+    assert len(tools) == 22
     for tool in tools:
         assert tool.annotations.readOnlyHint
         assert not tool.annotations.destructiveHint

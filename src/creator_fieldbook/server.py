@@ -10,7 +10,9 @@ from . import studio, trends, youtube
 from .common import NOTICE, Reads, Result, now
 
 
-def create_server(*, key=None, profile=None, exports=None, reads=None):
+def create_server(*, key=None, profile=None, profiles=(), exports=None, reads=None):
+    profiles = tuple(profiles) + ((profile,) if profile else ())
+    channels = [{"profile": p.name, "channel_id": p.channel} for p in profiles]
     reads = reads or Reads()
     exports = exports or {}
     server = FastMCP(
@@ -19,7 +21,9 @@ def create_server(*, key=None, profile=None, exports=None, reads=None):
         instructions=(
             NOTICE
             + " Cite video URLs and observation times. Use two dated observations for growth. "
-            "Keep Studio data private. Never pass it to public tools."
+            "Keep Studio data private. Never pass it to public tools. "
+            "For multiple Studio channels, use studio_list_channels. "
+            "Ask which channel to use if unclear. Never guess."
         ),
     )
     names = []
@@ -32,6 +36,8 @@ def create_server(*, key=None, profile=None, exports=None, reads=None):
             "studio": "YouTube Analytics API",
             "trends": "Google Trends",
         }.get(name.split("_")[0], "Creator Fieldbook")
+        if name == "studio_list_channels":
+            origin = "Creator Fieldbook"
         if name == "studio_reach":
             origin = "YouTube Reporting API"
         annotations = ToolAnnotations(
@@ -39,7 +45,12 @@ def create_server(*, key=None, profile=None, exports=None, reads=None):
             destructiveHint=False,
             idempotentHint=True,
             openWorldHint=name
-            not in ("trends_explore_link", "trends_read_export", "fieldbook_status"),
+            not in (
+                "trends_explore_link",
+                "trends_read_export",
+                "fieldbook_status",
+                "studio_list_channels",
+            ),
         )
 
         @wraps(fn)
@@ -61,16 +72,17 @@ def create_server(*, key=None, profile=None, exports=None, reads=None):
         """Check available tools, missing setup and requests in this process. This does not contact Google."""
         missing = []
         if not key:
-            missing.append("Enable --youtube with YOUTUBE_API_KEY.")
-        if not profile:
-            missing.append("Sign in locally and start with --profile NAME for Studio.")
+            missing.append("Use --youtube with a saved key or YOUTUBE_API_KEY.")
+        if not profiles:
+            missing.append("Run creator-fieldbook setup and start with --profile NAME for Studio.")
         if not exports:
             missing.append("Use --trends-file ALIAS=PATH to read a Trends CSV.")
         return {
             "tools": sorted(names),
             "missing_setup": missing,
             "trends_exports": sorted(exports),
-            "studio_channel": profile.channel if profile else None,
+            "studio_channel": profiles[0].channel if len(profiles) == 1 else None,
+            "studio_channels": channels,
             "last_reach": reads.last_reach,
             "requests_this_process": dict(reads.calls),
             "trends_api": "No direct Explore API. Use a link or a selected Trends export.",
@@ -78,7 +90,13 @@ def create_server(*, key=None, profile=None, exports=None, reads=None):
 
     if key:
         youtube.register(tool, reads, key)
-    if profile:
-        studio.register(tool, reads, profile)
+    if profiles:
+
+        @tool
+        def studio_list_channels() -> Result:
+            """List enabled Studio profile names and channel IDs locally. No Google requests."""
+            return {"channels": channels, "channel_required": len(channels) > 1}
+
+        studio.register(tool, reads, profiles)
     trends.register(tool, reads, exports)
     return server

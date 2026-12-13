@@ -2,39 +2,17 @@
 
 import argparse
 import logging
-import os
 import re
 import sys
 from pathlib import Path
 
-import httpx
 from mcp.server.fastmcp.exceptions import ToolError
 
 from .auth import Profile, disconnect, login
-from .common import REPORTING, Reads
-from .reach import REACH, reach_job
+from .common import Reads
 from .server import create_server
+from .setup import configured_client, public_key, setup
 from .trends import read_exports
-
-
-def setup_reach(profile, reads):
-    headers = profile.verified_headers(reads)
-    if reach_job(reads, headers):
-        print("A basic reach job already exists.")
-        return
-    print("This schedules a daily reach report for channel " + profile.channel + ".")
-    if input("Create this schedule? [y/N] ").lower() != "y":
-        return
-    response = httpx.post(
-        REPORTING + "/jobs",
-        headers=headers,
-        json={"reportTypeId": REACH, "name": "Creator Fieldbook daily reach"},
-        trust_env=False,
-        timeout=20,
-    )
-    if not response.is_success:
-        raise ToolError("Cannot confirm job creation. Check YouTube Reporting API access.")
-    print("Job created. The first report can take 48 hours.")
 
 
 def alias(value):
@@ -54,37 +32,51 @@ def run():
     parser = argparse.ArgumentParser(description="Local read-only creator research tools.")
     commands = parser.add_subparsers(dest="action")
     serve = commands.add_parser("serve", help="Start the local stdio MCP server.")
-    serve.add_argument("--youtube", action="store_true", help="Use the restricted YOUTUBE_API_KEY.")
-    serve.add_argument("--profile", type=alias, help="Enable Studio for this saved profile.")
+    serve.add_argument(
+        "--youtube", action="store_true", help="Use YOUTUBE_API_KEY or the saved YouTube key."
+    )
+    serve.add_argument(
+        "--profile",
+        type=alias,
+        action="append",
+        default=[],
+        help="Enable Studio for a saved profile. Repeat for each channel.",
+    )
     serve.add_argument(
         "--trends-file", action="append", type=export_file, default=[], metavar="ALIAS=PATH"
     )
-    for name, help_text in [
-        ("login", "Connect a channel with desktop OAuth."),
-        ("disconnect", "Revoke access and remove the saved profile."),
-        ("setup-reach", "Optionally schedule daily thumbnail reach reports."),
-    ]:
-        command = commands.add_parser(name, help=help_text)
-        command.add_argument("profile", type=alias)
-        if name == "login":
-            command.add_argument("--client", type=Path, required=True)
+    commands.add_parser("setup", help="Check public YouTube access and add Studio channels.")
+    signin = commands.add_parser("login", help="Sign in to one Studio channel.")
+    signin.add_argument(
+        "profile", type=alias, nargs="?", help="Defaults to the handle or channel ID."
+    )
+    signin.add_argument(
+        "--client", type=Path, help="Use this desktop JSON file for this login only."
+    )
+    remove = commands.add_parser("disconnect", help="Revoke access and remove the saved profile.")
+    remove.add_argument("profile", type=alias)
 
     args = parser.parse_args(sys.argv[1:] or ["serve"])
     reads = Reads()
-    if args.action == "login":
-        login(args.profile, args.client, reads)
+    if args.action == "setup":
+        setup(reads)
+    elif args.action == "login":
+        path = configured_client(args.client)
+        if not path:
+            raise ToolError("No valid desktop client JSON. Run creator-fieldbook setup first.")
+        login(args.profile, path, reads)
     elif args.action == "disconnect":
         if input("Revoke this Google grant? Other profiles can lose access. [y/N] ").lower() == "y":
             disconnect(args.profile)
-    elif args.action == "setup-reach":
-        setup_reach(Profile.load(args.profile), reads)
     else:
-        key = os.getenv("YOUTUBE_API_KEY", "").strip() if args.youtube else None
+        key = public_key() if args.youtube else None
         if args.youtube and not key:
-            print("No YOUTUBE_API_KEY. Public YouTube tools are disabled.", file=sys.stderr)
-        profile = Profile.load(args.profile) if args.profile else None
+            print(
+                "No public API key. Run creator-fieldbook setup to enable YouTube.", file=sys.stderr
+            )
+        profiles = [Profile.load(name) for name in args.profile]
         server = create_server(
-            key=key, profile=profile, exports=read_exports(args.trends_file), reads=reads
+            key=key, profiles=profiles, exports=read_exports(args.trends_file), reads=reads
         )
         server.run(transport="stdio")
 
@@ -95,5 +87,7 @@ def main():
         run()
     except ToolError as err:
         sys.exit(str(err))
+    except (EOFError, KeyboardInterrupt):
+        sys.exit("Cancelled.")
     except Exception:
         sys.exit("Operation failed. Check input files, system keyring, sign-in and network access.")

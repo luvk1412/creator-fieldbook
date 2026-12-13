@@ -29,6 +29,8 @@ def test_keyring_round_trip_and_pkce(fieldbook, monkeypatch, tmp_path):
                 "installed": {
                     "auth_uri": "https://accounts.google.com/o/oauth2/auth",
                     "token_uri": TOKEN_URI,
+                    "client_id": "example",
+                    "client_secret": "example",
                 }
             }
         )

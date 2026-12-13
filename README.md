@@ -1,8 +1,9 @@
 # Creator Fieldbook
 
 Research videos, find viewer questions and check your channel results from Codex or Claude Code.
-Creator Fieldbook is a local [MCP](https://modelcontextprotocol.io/) server. All 21 MCP tools are read-only.
-Enable only the groups you need.
+Creator Fieldbook is a local [MCP](https://modelcontextprotocol.io/) server. All 22 MCP tools are read-only.
+Enable only the groups you need. After [installation](#start-without-credentials), run
+[interactive setup](#interactive-setup) to add a YouTube key or connect channels.
 
 | Group | What you can do | What you need |
 | --- | --- | --- |
@@ -13,7 +14,6 @@ Enable only the groups you need.
 
 **Current limits.** The Google Trends link opens a chart. It contains no measurements.
 The public feed shows Google Search topics. Studio uses the official APIs directly.
-The initial checks used simulated YouTube responses. Live channel access still needs verification.
 
 ## Start without credentials
 
@@ -55,62 +55,90 @@ Read the [privacy notice](PRIVACY.md) and [YouTube Terms of Service](https://www
 Enable YouTube access only if you agree to both. Use a dedicated [Google Cloud project](https://console.cloud.google.com/).
 Never share a project key or use several projects to avoid quota limits.
 
-### Public data
+### Interactive setup
 
-1. Enable [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com).
-2. Create a key under [Credentials](https://console.cloud.google.com/apis/credentials).
-   Restrict it to YouTube Data API v3. Apply an IP restriction if you have a fixed outbound address.
-3. Supply `YOUTUBE_API_KEY` from a secret manager or the environment that starts the client.
-   Keep the value out of the command line, chat, Git and MCP configuration.
-4. Add `--youtube` after `serve`. For Codex, also forward the environment variable by name.
-
-For example, use this entry in [Codex configuration](https://developers.openai.com/codex/mcp/).
-Replace the executable path with the absolute path on your computer.
-
-```toml
-[mcp_servers.fieldbook]
-command = "/absolute/path/creator-fieldbook/.venv/bin/creator-fieldbook"
-args = ["serve", "--youtube"]
-env_vars = ["YOUTUBE_API_KEY"]
-```
-
-For [Claude Code](https://code.claude.com/docs/en/mcp), start the client in the environment that contains the key.
-Use the same command and arguments. Do not add the key to the registration command.
-
-### Studio
-
-1. Enable the Data API, [YouTube Analytics API](https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com)
-   and [YouTube Reporting API](https://console.cloud.google.com/apis/library/youtubereporting.googleapis.com).
-2. Configure [Google Auth Platform](https://console.cloud.google.com/auth/overview).
-   If the app is in testing, add your own Google account as a test user.
-   Create a **Desktop app** OAuth client. Save the downloaded JSON outside this repository.
-3. Run the login command. Choose the correct channel in Google's sign-in page.
-   Verify the displayed channel link before you save the profile.
+Use this command in a terminal. Run it again to add more channels.
 
 ```sh
-.venv/bin/creator-fieldbook login main --client "$HOME/.config/fieldbook/client.json"
+.venv/bin/creator-fieldbook setup
 ```
+
+**1. Public research (optional)**
+
+Enable [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com).
+Create a key in [Credentials](https://console.cloud.google.com/apis/credentials) and restrict it to this API.
+
+Setup checks `YOUTUBE_API_KEY` first, then the key in the system credential store.
+It sends a small [region list request](https://developers.google.com/youtube/data/reference/rest/v3/i18nRegions/list).
+A valid key skips the public data prompts. Otherwise, choose whether to enable public research.
+Enter the key at the hidden prompt. Setup saves it only after Google accepts it.
+A network or quota error leaves the saved key unchanged.
+
+Use `--youtube` after `serve` to enable public research.
+The environment variable takes priority. Remove an invalid environment value before using the stored key.
+If you use an environment variable with Codex, add `env_vars = ["YOUTUBE_API_KEY"]` to the server entry.
+Keep the key out of commands, Git, chat and MCP settings.
+
+**2. Studio access (optional)**
+
+Enable the Data API and [YouTube Analytics API](https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com).
+Configure [Google Auth Platform](https://console.cloud.google.com/auth/overview).
+If the app is in testing, add your Google account as a test user.
+Create a **Desktop app** OAuth client. Keep the downloaded JSON file outside Git.
+
+Setup checks `~/.config/fieldbook/client.json` and then the file path saved during a previous setup.
+If neither file is valid, enter the path to your desktop JSON file. Setup saves only the path.
+Press Enter at this prompt to finish without adding channels.
+
+Choose whether to add a channel or finish. Each sign-in opens your browser.
+Check the channel link and confirm the profile name before you save.
+Setup asks again after each attempt. Sign in separately for each channel, even if they share a Google account.
 
 The two permissions are `youtube.readonly` and `yt-analytics.readonly`.
 They allow nonfinancial reports. They do not authorize video edits or deletion.
 Use macOS Keychain, Windows Credential Manager, Secret Service or KWallet.
-If the grant expires, reconnect. See [privacy and access removal](PRIVACY.md).
+For access removal, see [PRIVACY.md](PRIVACY.md).
 
-Add `--profile main` after `serve`. No API key is necessary for Studio alone.
-For a second channel, repeat login with another profile name. Use a separate server entry for each profile.
-Each process checks the channel ID before every private report.
-
-**Optional thumbnail reports.** The [Reporting API](https://developers.google.com/youtube/reporting/v1/reports)
-prepares a daily file. Fieldbook reads this file in memory. You do not need to export it.
-If `studio_reach` returns `setup_required`, review this separate local command.
+### Sign in once
 
 ```sh
-.venv/bin/creator-fieldbook setup-reach main
+.venv/bin/creator-fieldbook login
 ```
 
-It checks for an existing basic reach job. If none exists, it asks before it creates a daily schedule.
-This changes the report schedule. No MCP tool can do this. The first report can take 48 hours.
-The command does not change videos. Fieldbook has no job deletion command.
+This command uses the configured desktop JSON file. If it is missing or invalid, run `creator-fieldbook setup` first.
+Fieldbook uses the lowercase YouTube handle without `@` as the default profile name.
+It uses the channel ID if the handle cannot be used. Use `login main` to specify a name.
+Profile names accept 1 to 50 ASCII letters, digits, hyphens or underscores.
+Use `login main --client /path/to/client.json` to select a file for one sign-in only.
+Neither command replaces an existing profile.
+
+### Enable profiles in your MCP client
+
+Setup and login save credentials. They leave MCP client settings unchanged.
+The registration commands above apply to all your projects. For private Studio reports, you can limit
+Fieldbook to one project. Use that project's Codex settings or Claude Code's local scope.
+Keep personal profile names and computer-specific paths out of shared Git commits.
+Add `--profile NAME` to the server arguments for each profile you want to use.
+For example, use these arguments for public research and two Studio profiles named `main` and `second`.
+Omit `--youtube` for Studio alone.
+
+```json
+["serve", "--youtube", "--profile", "main", "--profile", "second"]
+```
+
+Restart the MCP client. Call `studio_list_channels` to see the enabled profile names and channel IDs.
+
+- With one channel, you can omit `channel` in all Studio reports.
+- With multiple channels, specify a profile name or channel ID in each report.
+  For example, use `{"channel": "second", "start": "2026-03-01", "end": "2026-03-07"}` with `studio_channel_overview`.
+- To compare channels, request the same report for each channel. Each result includes the profile name and channel ID.
+
+Only the profiles specified at startup are available. The server checks the selected channel ID before each private report.
+It does not remember a channel selection between requests.
+
+**Optional thumbnail reports.** Enable the [YouTube Reporting API](https://console.cloud.google.com/apis/library/youtubereporting.googleapis.com)
+to read existing daily reach reports. `studio_reach` returns `setup_required` if the channel has no active reach job.
+Fieldbook cannot create or delete reporting jobs.
 
 ### Google Trends
 
@@ -136,6 +164,7 @@ Use only a selected Trends export. Each file can be up to 2 MB. The tool accepts
 | `youtube_list_playlist_videos` | Read public videos in a public playlist. |
 | `youtube_sample_comments` | Sample top-level comments by time or relevance. |
 | `youtube_list_replies` | Use the video ID and thread ID to check replies. |
+| `studio_list_channels` | List enabled profiles and channel IDs without a Google request. |
 | `studio_channel_overview` | Read totals or daily performance. |
 | `studio_video_performance` | Check one video's performance over a date range. |
 | `studio_content_types` | Compare formats reported by YouTube. |

@@ -51,7 +51,7 @@ def read_reach(reads, profile, day, video_id, limit, offset):
     if not job:
         return {
             "status": "setup_required",
-            "note": "No basic reach job. Review the optional local setup command.",
+            "note": "No daily reach report is scheduled for this channel. Fieldbook only reads existing reports.",
         }
     start = datetime.combine(day, time.min, ZoneInfo("America/Los_Angeles"))
     end = start + timedelta(days=1)
